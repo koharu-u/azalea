@@ -1,35 +1,18 @@
 # Azalea
 
-Azalea is a desktop image viewer project built in Rust. The project is in **Phase 0 — Project Foundation**. Running it opens a native window that displays the current phase. Image viewing is planned for later phases.
+Azalea is a native desktop image viewer built with Rust and egui. Open a file or browse a list of files from the command line. The viewer opens images fitted to the window and supports zooming, panning, and fullscreen.
 
-## Technology stack
+## Build and install
 
-Azalea uses stable Rust (2024 edition) and Cargo. `eframe` provides the native window and event loop, re-exports the matching `egui` UI library, and uses the `glow` OpenGL backend. The enabled features provide bundled fonts and both Wayland and X11 support on Linux. See the [eframe 0.38 feature list](https://docs.rs/crate/eframe/0.38.0/features).
-
-`eframe` is the only direct dependency. It uses `image` internally for the bundled window icon. `Cargo.lock` records the resolved dependency versions for reproducible builds. Application-level image decoding, error and logging libraries, argument parsing, serialization, and async I/O can be evaluated when a feature needs them.
-
-## Development setup
-
-Install stable Rust 1.95 or newer with Cargo, rustfmt, and Clippy, along with your platform's native linker. If you use rustup, you can install the Rust tools with the following command.
+Install Rust 1.95 or newer with Cargo and your platform's native linker. To build from the repository root or install the optimized `azalea` executable on Cargo's bin path, use these commands.
 
 ```sh
-rustup toolchain install stable --component rustfmt --component clippy
+cargo build --locked
+cargo build --locked --release
+cargo install --locked --path .
 ```
 
-Running the GUI on Linux requires a graphical Wayland or X11 session, a working OpenGL driver, and the corresponding runtime libraries. Wayland uses `libwayland-client`, `libwayland-cursor`, `libwayland-egl`, `libxkbcommon`, and EGL. X11 uses `libX11`, `libXcursor`, `libXi`, `libXrandr`, `libxkbcommon-x11`, and a GLX or EGL implementation.
-
-## Build and run
-
-From the repository root, build and launch the debug application.
-
-```sh
-cargo build
-cargo run
-```
-
-The **Azalea** window should display **Phase 0 — Project Foundation**. Close the window using the desktop's normal window controls. Use `cargo build --release` for an optimized build.
-
-On NixOS, if the runtime libraries are outside the loader's search path, use a temporary shell. This command uses the configured `<nixpkgs>` and assumes a working desktop graphics driver.
+On Linux, the GUI needs a Wayland or X11 session and a working OpenGL driver. Wayland uses `libwayland-client`, `libwayland-cursor`, `libwayland-egl`, `libxkbcommon`, and EGL. X11 uses `libX11`, `libXcursor`, `libXi`, `libXrandr`, `libxkbcommon-x11`, and GLX or EGL. On NixOS, you can expose the runtime libraries through a temporary shell.
 
 ```sh
 nix-shell -E '
@@ -39,27 +22,63 @@ nix-shell -E '
     buildInputs = libraries;
     LD_LIBRARY_PATH = lib.makeLibraryPath libraries;
   }
-' --run 'cargo run'
+' --run 'cargo run --locked -- "image.png"'
 ```
 
-## Tests and quality checks
+## Open images
 
 ```sh
+azalea "雪 at dusk.jpg"
+azalea first.png second.webp third.tiff
+azalea -- -leading-dash.png
+azalea --help
+azalea --version
+cargo run --locked -- "image.png"
+```
+
+Quote paths that contain spaces. Use `--` before a path beginning with `-`. `--help` (`-h`) and `--version` (`-V`) each run on their own without a graphical session. Running `azalea` without paths opens the empty window.
+
+Previous and Next follow the exact order of the arguments, including duplicates, and stop at either end. When an entry fails to load, the viewer displays its path and error. Use Previous or Next to continue. During rapid navigation, the viewer finishes the active decode and then loads the current selection.
+
+## Formats
+
+Azalea identifies files by their contents. It supports JPEG (`.jpg`, `.jpeg`), PNG, WebP, GIF, BMP, and TIFF (`.tif`, `.tiff`). GIF and animated WebP display their first frame, APNG displays its default image, and TIFF displays its first page. Output is presented as 8-bit color with alpha. Some codec variants, such as palette TIFF, may be unsupported. EXIF orientation and embedded color profiles are outside the current display pipeline.
+
+Only regular files up to 64 MiB are accepted. Images must be at most 8,192 pixels per side and 32 Mi pixels (33,554,432 pixels) in total. The OpenGL driver may impose a smaller texture limit. Codecs receive a 256 MiB decoding budget, which individual codecs enforce on a best-effort basis. The application's size and pixel-count limits apply independently of the codec budget.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| Left Arrow / Right Arrow | Previous / Next image |
+| `+` / `-` | Zoom in / out around the viewport center |
+| `0` | Fit to window |
+| `1` | Actual size (100%) |
+| `F` | Toggle fullscreen |
+| `Esc` | Exit fullscreen |
+| Mouse wheel over the image area | Zoom around the pointer |
+| Middle mouse drag | Pan on axes where the image extends past the viewport |
+
+Fit recalculates on resize and keeps small images at their original size. Actual size maps one image pixel to one physical display pixel, including on high-DPI displays. Keyboard zoom uses 1.25× steps and stops at 1600% on the high end. The normal minimum is 1.5625%. Very small viewports can fit below that minimum.
+
+## Development
+
+`eframe` provides the native window and event loop, with egui for the interface and Glow for OpenGL. `src/main.rs` handles startup and `src/cli.rs` parses platform-native arguments. `src/images/` separates read-only filesystem access from image decoding. `src/viewer.rs` owns collection selection and viewport geometry. `src/app/` handles input, the background worker, and texture preparation and painting.
+
+One background worker reads, decodes, and prepares pixels for the selected entry. The UI uploads the finished buffer as a texture and draws it using the current geometry. Changing the selection releases the previous texture, and obsolete worker results are dropped before another decode starts. Revisiting an entry reads it again. Closing the window does not wait for a decode in progress.
+
+Lossy WebP frames also receive a header check before decoding because their embedded dimensions can differ from the container dimensions. This gives the viewer a chance to reject invalid sizes before the codec allocates its frame buffers.
+
+```sh
+rustup component add rustfmt clippy
 cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo check --all-targets --all-features
-cargo test --all-targets --all-features
+cargo check --locked --all-targets --all-features
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked --all-targets --all-features
 cargo audit
 ```
 
-Install the audit tool with `cargo install cargo-audit --locked` if it is missing. The automated tests check heading visibility at startup and after a resize, plus startup diagnostics on Linux when the display is absent or inaccessible. Use `cargo run` in a graphical session to verify that the native window opens and closes.
-
-## Initial architecture
-
-- `src/main.rs` configures native startup and reports framework errors to standard error with a failing exit status.
-- `src/app.rs` implements the `eframe::App` lifecycle and draws the Phase 0 screen. The app has no viewer state or background jobs.
-
-As viewer features arrive, keep `std::fs` access and image decoding in separate modules. Keep disk I/O and decoding outside the UI repaint callback so future loading can be deferred or moved to a worker when needed. Future file mutations should favor recoverable operations.
+Install `cargo audit` with `cargo install cargo-audit --locked` if needed. CI runs the Rust checks headlessly on Ubuntu 24.04 with Rust 1.95.0 and the checked-in `Cargo.lock`. The tests cover codec output, malformed files, CLI diagnostics, viewport geometry, and the egui input, loading, and rendering paths. To verify OpenGL output and native input on your platform, launch with at least one image larger than the window and exercise the controls in a graphical session.
 
 ## License
 
