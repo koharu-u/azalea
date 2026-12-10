@@ -1,0 +1,10 @@
+[package]
+name = "azalea"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "A desktop image viewer built with Rust and egui"
+license = "Apache-2.0"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
